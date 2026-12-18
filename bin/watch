@@ -1,0 +1,11 @@
+#!/bin/bash
+# Watch the background link and recolor Prism Dark after every wallpaper change.
+BIN="$(cd "$(dirname "$0")" && pwd)"
+DIR="$HOME/.local/state/omarchy/current"
+"$BIN/apply"
+inotifywait -mq -e create,moved_to,attrib --format '%f' "$DIR" | while read -r f; do
+  [[ $f == background ]] || continue
+  # Let a burst of quick wallpaper presses settle, then apply the last one.
+  while read -r -t 0.4 _; do :; done
+  "$BIN/apply"
+done

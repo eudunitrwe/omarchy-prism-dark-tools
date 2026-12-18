@@ -1,0 +1,48 @@
+#!/bin/bash
+# Set up Prism Dark after installing the theme: copy the wallpapers of Omarchy's own themes
+# into the theme's backgrounds/ (they are not in the theme repo), build any missing palettes, and
+# install and start prism-dark.service, which recolors the theme on every
+# wallpaper change.
+set -eu
+T="$HOME/.config/omarchy/themes/prism-dark"
+BIN="$(cd "$(dirname "$0")" && pwd)"
+SRC="${OMARCHY_PATH:-/usr/share/omarchy}/themes"
+
+command -v inotifywait >/dev/null || { echo "Install inotify-tools first: sudo pacman -S inotify-tools" >&2; exit 1; }
+[[ -d $T ]] || { echo "Install the theme first: omarchy theme install https://github.com/eudunitrwe/omarchy-prism-dark-theme" >&2; exit 1; }
+
+mkdir -p "$T/backgrounds/intros"
+for d in "$SRC"/*/backgrounds; do
+  th=${d%/backgrounds}; th=${th##*/}
+  [[ $th == tokyo-night ]] && pre="00-$th" || pre="$th"
+  for f in "$d"/*; do
+    [[ -f $f ]] || continue; b=${f##*/}; [[ $b == omarchy.* ]] && continue
+    cp -n --reflink=auto "$f" "$T/backgrounds/$pre-$b"
+  done
+  for f in "$d"/intros/*; do [[ -f $f ]] && cp -n --reflink=auto "$f" "$T/backgrounds/intros/$pre-${f##*/}"; done
+  for f in "$d"/loops/*; do
+    [[ -f $f ]] || continue; b=${f##*/}
+    cp -n --reflink=auto "$f" "$T/backgrounds/$pre-${b%.*}-live.${b##*.}"
+  done
+done
+echo "backgrounds: $(find "$T/backgrounds" -maxdepth 1 -type f | wc -l)"
+
+"$BIN/build-palettes"
+
+mkdir -p "$HOME/.config/systemd/user"
+sed "s|@BIN@|$BIN|" "$BIN/../systemd/prism-dark.service" >"$HOME/.config/systemd/user/prism-dark.service"
+systemctl --user daemon-reload
+systemctl --user enable --now prism-dark.service
+systemctl --user restart prism-dark.service
+
+# Re-apply so the wallpapers just copied are used. Keep the current wallpaper if
+# there is one (right after `omarchy theme install` there is none yet).
+STATE="$HOME/.local/state/omarchy/current"
+if [[ $(cat "$STATE/theme.name" 2>/dev/null) == prism-dark ]]; then
+  if [[ -e $STATE/background ]]; then
+    "$BIN/apply"
+  else
+    omarchy-theme-set prism-dark </dev/null
+  fi
+fi
+echo "Prism Dark is set up."

@@ -1,0 +1,19 @@
+#!/bin/bash
+# Generate palettes/<background>.toml for every Prism Dark background that has none
+# (or all of them with --force). Covers the theme's own and ~/.config/omarchy/backgrounds/prism-dark.
+set -u
+T="$HOME/.config/omarchy/themes/prism-dark"
+BIN="$(cd "$(dirname "$0")" && pwd)"
+mkdir -p "$T/palettes"
+for f in "$T"/backgrounds/* "$HOME/.config/omarchy/backgrounds/prism-dark"/*; do
+  [[ -f $f ]] || continue
+  out="$T/palettes/${f##*/}.toml"
+  [[ ${1:-} != --force && -f $out ]] && continue
+  # A live loop takes the palette of its still, so both look the same.
+  still=$(ls "${f%-live.*}".* 2>/dev/null | grep -v -- '-live\.' | head -1)
+  if [[ $f == *-live.* && -n $still ]]; then
+    "$BIN/palette" "$still" "$out"
+  else
+    "$BIN/palette" "$f" "$out"
+  fi && echo "palette: ${f##*/}"
+done

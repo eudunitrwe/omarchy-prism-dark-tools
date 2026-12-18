@@ -1,0 +1,136 @@
+#!/usr/bin/python3 -I
+# Prism Dark: build a colors.toml from a wallpaper's colors.
+#
+#   palette <image-or-video> [out.toml]
+#
+# The structure (lightness steps, contrast, the ANSI colors) is fixed.
+# The wallpaper decides the hue the backgrounds and text are tinted with and
+# the accent: its most vivid hue. A near-grey wallpaper keeps the default navy and blue.
+import colorsys, math, os, subprocess, sys, tempfile
+
+VIDEO = (".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi")
+BASE_HUE = 235 / 360
+BASE_ACCENT_HUE = 221 / 360
+
+# The ANSI colors, kept the same for every wallpaper so code always reads the same.
+ANSI = {
+    "red": "#f7768e", "yellow": "#e0af68", "orange": "#eb927b", "green": "#9ece6a",
+    "cyan": "#449dab", "blue": "#7aa2f7", "magenta": "#ad8ee6", "brown": "#75493d",
+    "bright_red": "#ff7a93", "bright_yellow": "#ff9e64", "bright_green": "#b9f27c",
+    "bright_cyan": "#0db9d7", "bright_blue": "#7da6ff", "bright_magenta": "#bb9af7",
+}
+
+
+def pixels(path):
+    src, tmp = path, None
+    if path.lower().endswith(VIDEO):
+        fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", path, "-frames:v", "1", tmp], check=True)
+        src = tmp
+    raw = subprocess.run(["magick", src + "[0]", "-resize", "96x54!", "-depth", "8", "rgb:-"],
+                         check=True, capture_output=True).stdout
+    if tmp:
+        os.unlink(tmp)
+    return [tuple(b / 255 for b in raw[i:i + 3]) for i in range(0, len(raw) - 2, 3)]
+
+
+def analyse(px):
+    bins = [0.0] * 36   # vividness per 10 degrees of hue
+    sx = sy = wsum = 0.0
+    for r, g, b in px:
+        h, l, s = colorsys.rgb_to_hls(r, g, b)
+        chroma = max(r, g, b) - min(r, g, b)
+        if chroma < 0.08:
+            continue
+        sx += chroma * math.cos(2 * math.pi * h); sy += chroma * math.sin(2 * math.pi * h); wsum += chroma
+        bins[int(h * 36) % 36] += chroma ** 2 * (0.4 + min(l, 1 - l))
+    colorful = wsum / len(px)
+    if colorful < 0.025:
+        return BASE_HUE, BASE_ACCENT_HUE, 0.0
+    tint = (math.atan2(sy, sx) / (2 * math.pi)) % 1.0
+    smooth = [bins[i - 1] * 0.5 + bins[i] + bins[(i + 1) % 36] * 0.5 for i in range(36)]
+    peak = max(range(36), key=lambda i: smooth[i])
+    # Centre the accent on the weighted hue inside the peak's neighbourhood.
+    ax = ay = 0.0
+    for d in (-1, 0, 1):
+        i = (peak + d) % 36
+        a = (i + 0.5) / 36 * 2 * math.pi
+        ax += bins[i] * math.cos(a); ay += bins[i] * math.sin(a)
+    accent = (math.atan2(ay, ax) / (2 * math.pi)) % 1.0
+    return tint, accent, min(1.0, colorful / 0.12)
+
+
+def hexs(h, l, s):
+    r, g, b = colorsys.hls_to_rgb(h % 1.0, max(0, min(1, l)), max(0, min(1, s)))
+    return "#%02x%02x%02x" % tuple(round(x * 255) for x in (r, g, b))
+
+
+def lum(c):
+    f = lambda x: x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(c[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+
+
+def contrast(a, b):
+    x, y = sorted((lum(a), lum(b)), reverse=True)
+    return (x + 0.05) / (y + 0.05)
+
+
+def at_least(h, l, s, against, ratio):
+    c = hexs(h, l, s)
+    while contrast(c, against) < ratio and l < 0.97:
+        l += 0.01; c = hexs(h, l, s)
+    return c
+
+
+def build(path):
+    tint, accent_hue, strength = analyse(pixels(path))
+    # The greys keep the default navy as an anchor: half way from it to the wallpaper's hue.
+    d = ((tint - BASE_HUE + 0.5) % 1.0) - 0.5
+    tint = (BASE_HUE + d * 0.5) % 1.0
+    k = 0.45 + 0.55 * strength          # how much of the wallpaper's tint the greys take
+    p = {"mode": "dark"}
+    p["background"] = hexs(tint, 0.125, 0.19 * k + 0.04)
+    p["dark_background"] = hexs(tint, 0.095, 0.18 * k + 0.04)
+    p["darker_background"] = hexs(tint, 0.068, 0.18 * k + 0.04)
+    p["lighter_background"] = hexs(tint, 0.187, 0.24 * k + 0.04)
+    p["selection"] = hexs(tint, 0.21, 0.22 * k + 0.04)
+    p["muted"] = hexs(tint, 0.33, 0.23 * k + 0.04)
+    bg = p["background"]
+    p["dark_foreground"] = at_least(tint, 0.44, 0.23 * k + 0.04, bg, 3.1)
+    p["foreground"] = at_least(tint, 0.75, 0.35 * k + 0.05, bg, 7.5)
+    p["light_foreground"] = at_least(tint, 0.80, 0.45 * k + 0.05, bg, 8.5)
+    p["bright_foreground"] = at_least(tint, 0.86, 0.73 * k + 0.08, bg, 10)
+    # The default accent sits at s .89 l .72; yellows and greens read brighter, so pull them down a bit.
+    hue_deg = accent_hue * 360
+    l_acc = 0.70 if 45 <= hue_deg <= 170 else 0.72
+    p["accent"] = at_least(accent_hue, l_acc, 0.85 if strength > 0 else 0.89, bg, 4.5)
+    p["splash_accent"] = p["accent"]
+    p["splash_foreground"] = p["bright_foreground"]
+    p.update(ANSI)
+    return p
+
+
+ORDER = ["mode", "accent", "selection", "muted", "splash_accent", "splash_foreground", None,
+         "background", "dark_background", "darker_background", "lighter_background", None,
+         "foreground", "dark_foreground", "light_foreground", "bright_foreground", None,
+         "red", "yellow", "orange", "green", "cyan", "blue", "magenta", "brown", None,
+         "bright_red", "bright_yellow", "bright_green", "bright_cyan", "bright_blue", "bright_magenta"]
+
+
+def render(p, source):
+    lines = [f"# Prism Dark palette for {os.path.basename(source)} (generated by bin/palette)"]
+    lines += [""] + ['' if k is None else f'{k} = "{p[k]}"' for k in ORDER]
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__ or "usage: palette <image-or-video> [out.toml]")
+    text = render(build(sys.argv[1]), sys.argv[1])
+    if len(sys.argv) > 2:
+        tmp = sys.argv[2] + ".tmp"
+        open(tmp, "w").write(text)
+        os.replace(tmp, sys.argv[2])
+    else:
+        sys.stdout.write(text)

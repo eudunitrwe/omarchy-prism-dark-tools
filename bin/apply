@@ -1,0 +1,17 @@
+#!/bin/bash
+# Re-apply Prism Dark with the palette of the current background, when Prism Dark is the theme.
+set -u
+T="$HOME/.config/omarchy/themes/prism-dark"
+BIN="$(cd "$(dirname "$0")" && pwd)"
+STATE="$HOME/.local/state/omarchy/current"
+[[ $(cat "$STATE/theme.name" 2>/dev/null) == prism-dark ]] || exit 0
+bg=$(readlink "$STATE/background" 2>/dev/null) || exit 0
+name=${bg##*/}
+palette="$T/palettes/$name.toml"
+if [[ ! -f $palette ]]; then
+  src=$(readlink -f "$STATE/background") && [[ -f $src ]] || exit 0
+  "$BIN/palette" "$src" "$palette" || exit 1
+fi
+cmp -s "$palette" "$T/colors.toml" && exit 0
+cp "$palette" "$T/colors.toml"
+OMARCHY_THEME_SKIP_BACKGROUND=1 omarchy-theme-set prism-dark </dev/null
